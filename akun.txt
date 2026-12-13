@@ -1,0 +1,6 @@
+akun admin email : admin@sekolah.sch.id pass :Esm@rtyly2026!Secure#DB
+akun wakasis email: waka@sekolah.sch.id pass : Waka@2026!Secure
+akun bk email : bk@sekolah.sch.id pass : BK2026!Secure
+akun guru : guru@sekolah.sch.id pass: Guru12345
+kurikulum : kurikulum@sekolah.sch.id pass : Kurikulum123
+piket : piket@sekolah.sch.id pass : Piket12345

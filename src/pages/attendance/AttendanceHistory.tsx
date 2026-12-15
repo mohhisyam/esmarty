@@ -10,25 +10,58 @@ import {
   Loader2,
   AlertCircle,
   FileText,
-  TrendingUp
+  TrendingUp,
+  MessageCircle
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { supabase } from '@/lib/supabase/client';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
-import type { Database } from '@/types/database';
+import { sendWhatsAppManual, templateTerlambat, templateAlfa } from '@/lib/whatsapp';
 
-type AttendanceSession = Database['public']['Tables']['attendance_sessions']['Row'];
-type AttendanceRecord = Database['public']['Tables']['attendance_records']['Row'];
-type Student = Database['public']['Tables']['students']['Row'];
+type AttendanceSession = {
+  id: string;
+  teacher_id: string;
+  session_date: string;
+  session_type: 'masuk' | 'pulang';
+  status: 'open' | 'closed' | 'expired';
+  started_at: string;
+  ended_at: string | null;
+  created_at: string;
+};
 
-const SESSION_TYPE_LABELS = {
+type AttendanceRecord = {
+  id: string;
+  session_id: string;
+  student_id: string;
+  status: string;
+  recorded_at: string;
+  recorded_by: string | null;
+  gps_latitude: number | null;
+  gps_longitude: number | null;
+  notes: string | null;
+  corrected_at: string | null;
+  corrected_by: string | null;
+  correction_reason: string | null;
+};
+
+type Student = {
+  id: string;
+  full_name: string;
+  nis: string;
+  photo_url: string | null;
+  parent_phone?: string;
+  class_id?: string;
+  classes?: { name: string };
+};
+
+const SESSION_TYPE_LABELS: Record<string, string> = {
   masuk: 'Absen Masuk',
   pulang: 'Absen Pulang'
 };
 
-const STATUS_CONFIG = {
+const STATUS_CONFIG: Record<string, { label: string; color: string; icon: any }> = {
   hadir_tepat_waktu: { label: 'Tepat Waktu', color: 'bg-emerald-100 text-emerald-700', icon: CheckCircle2 },
   terlambat: { label: 'Terlambat', color: 'bg-amber-100 text-amber-700', icon: Clock },
   izin: { label: 'Izin', color: 'bg-blue-100 text-blue-700', icon: FileText },
@@ -61,14 +94,12 @@ export function AttendanceHistory() {
   async function loadData() {
     setLoading(true);
     try {
-      // Load sessions
       let sessionQuery = supabase
         .from('attendance_sessions')
         .select('*')
         .order('started_at', { ascending: false });
 
       if (isTeacher && !['super_admin', 'admin', 'waka_kesiswaan'].includes(profile?.role || '')) {
-        // Guru piket hanya lihat sesi mereka sendiri
         sessionQuery = sessionQuery.eq('teacher_id', profile?.id);
       }
 
@@ -76,14 +107,12 @@ export function AttendanceHistory() {
       if (sessionError) throw sessionError;
       setSessions(sessionsData || []);
 
-      // Load records
       let recordQuery = supabase
         .from('attendance_records')
-        .select('*, students(full_name, nis, photo_url)')
+        .select('*, students(full_name, nis, photo_url, parent_phone, class_id, classes(name))')
         .order('recorded_at', { ascending: false });
 
       if (isStudent) {
-        // Siswa hanya lihat riwayat mereka
         const { data: studentData } = await supabase
           .from('students')
           .select('id')
@@ -105,30 +134,26 @@ export function AttendanceHistory() {
     }
   }
 
-  // Filter sessions
   const filteredSessions = sessions.filter(s => {
     const matchDate = !filterDate || s.session_date === filterDate;
     const matchType = !filterType || s.session_type === filterType;
     return matchDate && matchType;
   });
 
-  // Filter records by selected session
   const filteredRecords = selectedSession
     ? records.filter(r => r.session_id === selectedSession)
     : records;
 
-  // Statistics
   const totalRecords = filteredRecords.length;
   const presentCount = filteredRecords.filter(r => 
     r.status === 'hadir_tepat_waktu' || r.status === 'terlambat'
   ).length;
-  const absentCount = totalRecords - presentCount;
   const onTimeCount = filteredRecords.filter(r => r.status === 'hadir_tepat_waktu').length;
   const lateCount = filteredRecords.filter(r => r.status === 'terlambat').length;
 
   function handleExport() {
     const data = filteredRecords.map(r => ({
-      Tanggal: (r as any).attendance_sessions?.session_date || r.session_date || '-',
+      Tanggal: (r as any).attendance_sessions?.session_date || '-',
       Sesi: SESSION_TYPE_LABELS[(r as any).attendance_sessions?.session_type || 'masuk'] || '-',
       Nama: (r as any).students?.full_name || '-',
       NIS: (r as any).students?.nis || '-',
@@ -157,13 +182,44 @@ export function AttendanceHistory() {
     showToast('success', 'Data berhasil diexport');
   }
 
+  // 📱 FUNGSI KIRIM WHATSAPP
+  function handleSendWhatsApp(record: any) {
+    const student = record.students;
+    if (!student) {
+      showToast('error', 'Data siswa tidak ditemukan');
+      return;
+    }
+
+    const parentPhone = student.parent_phone;
+    if (!parentPhone) {
+      showToast('error', `Nomor HP orang tua belum diisi untuk siswa ${student.full_name}`);
+      return;
+    }
+
+    const nama = student.full_name || '';
+    const kelas = (student as any).classes?.name || '-';
+    const jamScan = new Date(record.recorded_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+
+    let pesan = '';
+    if (record.status === 'terlambat') {
+      pesan = templateTerlambat(nama, kelas, '07:00', jamScan);
+    } else if (record.status === 'alfa') {
+      pesan = templateAlfa(nama, kelas);
+    } else {
+      showToast('error', 'Hanya siswa terlambat/alfa yang bisa dikirim notifikasi');
+      return;
+    }
+
+    sendWhatsAppManual(parentPhone, pesan);
+    showToast('success', `Membuka WhatsApp untuk ${nama}`);
+  }
+
   function getSessionById(sessionId: string) {
     return sessions.find(s => s.id === sessionId);
   }
 
   return (
     <div className="space-y-6">
-      {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold">Riwayat Absensi</h1>
@@ -172,7 +228,7 @@ export function AttendanceHistory() {
           </p>
         </div>
         <Button variant="outline" onClick={handleExport}>
-          <Download className="w-4 h-4" />
+          <Download className="w-4 h-4 mr-2" />
           Export CSV
         </Button>
       </div>
@@ -187,7 +243,6 @@ export function AttendanceHistory() {
         </div>
       )}
 
-      {/* Statistics Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
         <StatCard label="Total Absen" value={totalRecords} icon={FileText} color="blue" />
         <StatCard label="Hadir" value={presentCount} icon={CheckCircle2} color="emerald" />
@@ -195,7 +250,6 @@ export function AttendanceHistory() {
         <StatCard label="Terlambat" value={lateCount} icon={Clock} color="amber" />
       </div>
 
-      {/* Filters */}
       {!isStudent && (
         <Card>
           <CardContent className="p-4">
@@ -235,7 +289,7 @@ export function AttendanceHistory() {
                   <option value="">Semua Sesi</option>
                   {filteredSessions.map(s => (
                     <option key={s.id} value={s.id}>
-                      {s.session_date} - {SESSION_TYPE_LABELS[s.session_type as keyof typeof SESSION_TYPE_LABELS]}
+                      {s.session_date} - {SESSION_TYPE_LABELS[s.session_type] || s.session_type}
                     </option>
                   ))}
                 </select>
@@ -245,7 +299,6 @@ export function AttendanceHistory() {
         </Card>
       )}
 
-      {/* Content */}
       {loading ? (
         <div className="flex items-center justify-center py-12">
           <Loader2 className="w-8 h-8 animate-spin text-emerald-600" />
@@ -266,15 +319,14 @@ export function AttendanceHistory() {
         </Card>
       ) : (
         <div className="space-y-4">
-          {/* Group by session */}
           {selectedSession ? (
-            // Show records for selected session
             <SessionRecords
               session={getSessionById(selectedSession)!}
               records={filteredRecords}
+              onSendWhatsApp={handleSendWhatsApp}
+              isTeacher={isTeacher}
             />
           ) : (
-            // Show all sessions with summary
             filteredSessions.map(session => {
               const sessionRecords = records.filter(r => r.session_id === session.id);
               return (
@@ -293,7 +345,6 @@ export function AttendanceHistory() {
   );
 }
 
-// ============ STAT CARD ============
 function StatCard({ label, value, icon: Icon, color }: {
   label: string;
   value: number;
@@ -324,7 +375,6 @@ function StatCard({ label, value, icon: Icon, color }: {
   );
 }
 
-// ============ SESSION SUMMARY ============
 function SessionSummary({ session, records, onViewDetails }: {
   session: AttendanceSession;
   records: (AttendanceRecord & { students?: Student })[];
@@ -345,7 +395,7 @@ function SessionSummary({ session, records, onViewDetails }: {
             </div>
             <div>
               <p className="font-semibold">
-                {SESSION_TYPE_LABELS[session.session_type as keyof typeof SESSION_TYPE_LABELS]}
+                {SESSION_TYPE_LABELS[session.session_type] || session.session_type}
               </p>
               <p className="text-sm text-muted-foreground">
                 {new Date(session.session_date).toLocaleDateString('id-ID', {
@@ -361,7 +411,7 @@ function SessionSummary({ session, records, onViewDetails }: {
             </div>
           </div>
           <Button variant="outline" size="sm" onClick={onViewDetails}>
-            <Users className="w-4 h-4" />
+            <Users className="w-4 h-4 mr-1" />
             Detail
           </Button>
         </div>
@@ -370,16 +420,18 @@ function SessionSummary({ session, records, onViewDetails }: {
   );
 }
 
-// ============ SESSION RECORDS ============
-function SessionRecords({ session, records }: {
+// ✅ SESSION RECORDS DENGAN TOMBOL WHATSAPP
+function SessionRecords({ session, records, onSendWhatsApp, isTeacher }: {
   session: AttendanceSession;
   records: (AttendanceRecord & { students?: Student })[];
+  onSendWhatsApp: (record: any) => void;
+  isTeacher: boolean;
 }) {
   return (
     <Card>
       <CardHeader>
         <CardTitle className="text-base">
-          Detail: {SESSION_TYPE_LABELS[session.session_type as keyof typeof SESSION_TYPE_LABELS]} - {session.session_date}
+          Detail: {SESSION_TYPE_LABELS[session.session_type] || session.session_type} - {session.session_date}
         </CardTitle>
       </CardHeader>
       <CardContent className="p-0">
@@ -391,11 +443,17 @@ function SessionRecords({ session, records }: {
                 <th className="text-left px-4 py-3 text-xs font-medium text-muted-foreground">NIS</th>
                 <th className="text-left px-4 py-3 text-xs font-medium text-muted-foreground">STATUS</th>
                 <th className="text-left px-4 py-3 text-xs font-medium text-muted-foreground">WAKTU</th>
+                {isTeacher && (
+                  <th className="text-left px-4 py-3 text-xs font-medium text-muted-foreground">AKSI</th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
               {records.map(record => {
                 const StatusIcon = STATUS_CONFIG[record.status as keyof typeof STATUS_CONFIG]?.icon || FileText;
+                const isProblem = record.status === 'terlambat' || record.status === 'alfa';
+                const hasPhone = (record as any).students?.parent_phone;
+
                 return (
                   <tr key={record.id} className="hover:bg-muted/30">
                     <td className="px-4 py-3">
@@ -405,13 +463,18 @@ function SessionRecords({ session, records }: {
                             <img src={(record as any).students.photo_url} alt="" className="w-full h-full object-cover" />
                           ) : (
                             <span className="text-emerald-700 font-semibold text-sm">
-                              {((record as any).students?.full_name || '?').split(' ').map(n => n[0]).slice(0, 2).join('')}
+                              {((record as any).students?.full_name || '?').split(' ').map((n: string) => n[0]).slice(0, 2).join('')}
                             </span>
                           )}
                         </div>
-                        <span className="font-medium text-sm">
-                          {(record as any).students?.full_name || 'Siswa'}
-                        </span>
+                        <div>
+                          <span className="font-medium text-sm block">
+                            {(record as any).students?.full_name || 'Siswa'}
+                          </span>
+                          {isProblem && !hasPhone && (
+                            <span className="text-[10px] text-red-600">⚠️ No HP kosong</span>
+                          )}
+                        </div>
                       </div>
                     </td>
                     <td className="px-4 py-3 text-sm">{(record as any).students?.nis || '-'}</td>
@@ -430,6 +493,28 @@ function SessionRecords({ session, records }: {
                         minute: '2-digit'
                       })}
                     </td>
+                    {isTeacher && (
+                      <td className="px-4 py-3">
+                        {isProblem ? (
+                          <button
+                            onClick={() => onSendWhatsApp(record)}
+                            disabled={!hasPhone}
+                            className={cn(
+                              'inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors',
+                              hasPhone
+                                ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                                : 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                            )}
+                            title={hasPhone ? 'Kirim WhatsApp ke Orang Tua' : 'Nomor HP belum diisi'}
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            {hasPhone ? 'Kirim WA' : 'No HP Kosong'}
+                          </button>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">-</span>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 );
               })}

@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import {
   Trophy, CheckCircle2, AlertCircle, Clock, X, Loader2,
-  Filter, Eye, Download, FileText, Check, XCircle, MessageSquare
+  Filter, Eye, Download, FileText, Check, XCircle, MessageSquare, MessageCircle
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label';
 import { supabase } from '@/lib/supabase/client';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
+import { sendWhatsAppManual, templatePrestasi } from '@/lib/whatsapp';
 
 const STATUS_LABELS: Record<string, string> = {
   pending: 'Menunggu Verifikasi',
@@ -25,7 +26,6 @@ export function VerifyAchievementsPage() {
   const [search, setSearch] = useState('');
   const [toast, setToast] = useState<{ type: string; msg: string } | null>(null);
 
-  // Modal verifikasi
   const [selectedAchievement, setSelectedAchievement] = useState<any>(null);
   const [showVerifyModal, setShowVerifyModal] = useState(false);
   const [showRejectModal, setShowRejectModal] = useState(false);
@@ -46,7 +46,7 @@ export function VerifyAchievementsPage() {
     try {
       let query = supabase
         .from('student_achievements')
-        .select('*, students(full_name, nis, classes(name))')
+        .select('*, students(full_name, nis, parent_phone, classes(name))')
         .order('created_at', { ascending: false });
 
       if (filterStatus !== 'all') {
@@ -118,6 +118,29 @@ export function VerifyAchievementsPage() {
     }
   }
 
+  // 📱 FUNGSI KIRIM WHATSAPP PRESTASI
+  function handleSendWhatsApp(achievement: any) {
+    const student = achievement.students;
+    if (!student) {
+      notify('error', 'Data siswa tidak ditemukan');
+      return;
+    }
+
+    const parentPhone = student.parent_phone;
+    if (!parentPhone) {
+      notify('error', `Nomor HP orang tua belum diisi untuk siswa ${student.full_name}`);
+      return;
+    }
+
+    const nama = student.full_name || '';
+    const judul = achievement.title || '';
+    const tingkat = achievement.level || '-';
+
+    const pesan = templatePrestasi(nama, judul, tingkat);
+    sendWhatsAppManual(parentPhone, pesan);
+    notify('success', `Membuka WhatsApp untuk orang tua ${nama}`);
+  }
+
   const filtered = achievements.filter(a =>
     !search ||
     a.title?.toLowerCase().includes(search.toLowerCase()) ||
@@ -151,7 +174,6 @@ export function VerifyAchievementsPage() {
         <p className="text-muted-foreground">Tinjau dan verifikasi prestasi yang diupload oleh siswa</p>
       </div>
 
-      {/* Stats */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <StatCard label="Total Prestasi" value={stats.total} icon={Trophy} color="amber" />
         <StatCard label="Menunggu" value={stats.pending} icon={Clock} color="blue" />
@@ -159,7 +181,6 @@ export function VerifyAchievementsPage() {
         <StatCard label="Ditolak" value={stats.rejected} icon={XCircle} color="red" />
       </div>
 
-      {/* Filter & Search */}
       <Card>
         <CardContent className="p-4">
           <div className="flex flex-col md:flex-row gap-3">
@@ -194,7 +215,6 @@ export function VerifyAchievementsPage() {
         </CardContent>
       </Card>
 
-      {/* List Prestasi */}
       {loading ? (
         <div className="flex justify-center py-12"><Loader2 className="w-8 h-8 animate-spin text-emerald-600" /></div>
       ) : filtered.length === 0 ? (
@@ -217,7 +237,6 @@ export function VerifyAchievementsPage() {
             )}>
               <CardContent className="p-5">
                 <div className="flex flex-col md:flex-row md:items-start gap-4">
-                  {/* Info Siswa */}
                   <div className="flex items-center gap-3 md:w-64 flex-shrink-0">
                     <div className="w-12 h-12 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-semibold flex-shrink-0">
                       {(a.students?.full_name || '?').split(' ').map((n: string) => n[0]).slice(0, 2).join('').toUpperCase()}
@@ -229,7 +248,6 @@ export function VerifyAchievementsPage() {
                     </div>
                   </div>
 
-                  {/* Info Prestasi */}
                   <div className="flex-1 min-w-0">
                     <div className="flex items-start justify-between gap-2 mb-1">
                       <h3 className="font-semibold text-base line-clamp-1">{a.title}</h3>
@@ -244,7 +262,6 @@ export function VerifyAchievementsPage() {
                     </div>
                     {a.description && <p className="text-sm text-muted-foreground line-clamp-2">{a.description}</p>}
 
-                    {/* Sertifikat */}
                     {a.evidence_url && (
                       <div className="flex items-center gap-2 mt-2 p-2 bg-slate-50 rounded-lg">
                         <FileText className="w-4 h-4 text-red-600 flex-shrink-0" />
@@ -273,7 +290,6 @@ export function VerifyAchievementsPage() {
                     )}
                   </div>
 
-                  {/* Tombol Aksi */}
                   <div className="flex md:flex-col gap-2 flex-shrink-0">
                     {a.status === 'pending' && (
                       <>
@@ -294,6 +310,17 @@ export function VerifyAchievementsPage() {
                         </Button>
                       </>
                     )}
+                    {/* 📱 TOMBOL KIRIM WA (muncul setelah diverifikasi) */}
+                    {a.status === 'verified' && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="text-emerald-600 border-emerald-200 hover:bg-emerald-50"
+                        onClick={() => handleSendWhatsApp(a)}
+                      >
+                        <MessageCircle className="w-4 h-4 mr-1" /> Kirim WA
+                      </Button>
+                    )}
                   </div>
                 </div>
               </CardContent>
@@ -302,7 +329,6 @@ export function VerifyAchievementsPage() {
         </div>
       )}
 
-      {/* Modal Konfirmasi Terima */}
       {showVerifyModal && selectedAchievement && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-xl shadow-2xl max-w-md w-full">
@@ -332,7 +358,6 @@ export function VerifyAchievementsPage() {
         </div>
       )}
 
-      {/* Modal Tolak dengan Alasan */}
       {showRejectModal && selectedAchievement && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-xl shadow-2xl max-w-md w-full">

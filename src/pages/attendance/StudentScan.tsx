@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { 
   QrCode, Camera, CheckCircle2, AlertCircle, 
   Loader2, X, Clock, Calendar, AlertTriangle,
-  RotateCcw, Volume2
+  RotateCcw
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -14,7 +14,7 @@ import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 // Mapping hari: 0=Minggu, 1=Senin, ..., 6=Sabtu
 const DAYS_ID = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 
-// 🔊 Fungsi untuk bunyi beep sukses
+// 🔊 Bunyi beep saat scan berhasil
 function playBeep() {
   try {
     const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
@@ -24,7 +24,7 @@ function playBeep() {
     oscillator.connect(gainNode);
     gainNode.connect(audioContext.destination);
     
-    oscillator.frequency.value = 1000; // Frekuensi tinggi (beep jelas)
+    oscillator.frequency.value = 1000;
     oscillator.type = 'sine';
     
     gainNode.gain.setValueAtTime(0.3, audioContext.currentTime);
@@ -34,13 +34,6 @@ function playBeep() {
     oscillator.stop(audioContext.currentTime + 0.3);
   } catch (err) {
     console.error('Beep error:', err);
-  }
-}
-
-// 📳 Fungsi untuk getar (mobile)
-function vibrate(pattern: number | number[] = 100) {
-  if ('vibrate' in navigator) {
-    navigator.vibrate(pattern);
   }
 }
 
@@ -71,7 +64,7 @@ export function StudentScan() {
     };
   }, []);
 
-  // Auto-hide result setelah 5 detik (hanya untuk success)
+  // Auto-hide notifikasi sukses setelah 5 detik
   useEffect(() => {
     if (result?.type === 'success') {
       const timer = setTimeout(() => setResult(null), 5000);
@@ -172,24 +165,21 @@ export function StudentScan() {
     setResult(null);
     setProcessing(false);
     
-    // Delay sedikit biar DOM ready
     setTimeout(() => {
       try {
-        // Bersihkan container dulu
         const container = document.getElementById(scannerContainerId);
         if (container) container.innerHTML = '';
         
         const scanner = new Html5Qrcode(scannerContainerId, {
-          verbose: false, // Matikan log yang bikin lambat
-          formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE] // Hanya scan QR (lebih cepat)
+          verbose: false,
+          formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE]
         });
         scannerRef.current = scanner;
         
-        // 🔥 KONFIGURASI SUPER SENSITIF
+        // 🔥 KONFIGURASI SENSITIF
         const config = {
-          fps: 15, // Naikkan dari 10 ke 15 (scan lebih sering per detik)
+          fps: 15,
           qrbox: (viewfinderWidth: number, viewfinderHeight: number) => {
-            // Area scan responsif - 80% dari lebar layar, max 350px
             const minEdge = Math.min(viewfinderWidth, viewfinderHeight);
             const qrboxSize = Math.floor(minEdge * 0.8);
             return {
@@ -197,16 +187,14 @@ export function StudentScan() {
               height: Math.min(qrboxSize, 350)
             };
           },
-          aspectRatio: 1.0, // Rasio 1:1 untuk fokus lebih baik
-          disableFlip: false, // Tetap coba flip untuk QR yang terbalik
+          aspectRatio: 1.0,
+          disableFlip: false,
         };
 
-        // 🔥 VIDEO CONSTRAINTS - Resolusi tinggi + kamera belakang
         const constraints = {
-          facingMode: 'environment', // Kamera belakang
-          width: { ideal: 1280, min: 640 }, // Resolusi tinggi
+          facingMode: 'environment',
+          width: { ideal: 1280, min: 640 },
           height: { ideal: 720, min: 480 },
-          focusMode: 'continuous' as MediaTrackConstraintSet['focusMode'], // Auto focus
           advanced: [
             {
               focusMode: 'continuous' as MediaTrackConstraintSet['focusMode'],
@@ -225,7 +213,7 @@ export function StudentScan() {
           console.error('Scanner start error:', err);
           setResult({ 
             type: 'error', 
-            message: 'Gagal mengakses kamera. Pastikan izin kamera diberikan dan tidak ada aplikasi lain yang menggunakan kamera.' 
+            message: 'Gagal mengakses kamera. Pastikan izin kamera diberikan.' 
           });
           setScanning(false);
         });
@@ -251,15 +239,12 @@ export function StudentScan() {
   }
 
   const onScanSuccess = useCallback(async (decodedText: string) => {
-    // Cegah double scan
     if (processing) return;
     setProcessing(true);
     
-    // 🔊 Bunyi beep + getar saat QR terdeteksi
+    // 🔊 Bunyi beep saat QR terdeteksi
     playBeep();
-    vibrate([100, 50, 100]); // Getar 2x
     
-    // Stop scanner dulu biar tidak scan lagi
     stopScanner();
     
     try {
@@ -272,7 +257,6 @@ export function StudentScan() {
         return;
       }
 
-      // Parse QR data
       let qrData: any;
       try {
         qrData = JSON.parse(decodedText);
@@ -285,7 +269,6 @@ export function StudentScan() {
         throw new Error('QR Code tidak valid');
       }
       
-      // Ambil info sesi
       const { data: session, error: sessionError } = await supabase
         .from('attendance_sessions')
         .select('*')
@@ -297,7 +280,6 @@ export function StudentScan() {
         throw new Error('Sesi absensi tidak ditemukan atau sudah ditutup');
       }
 
-      // Cek duplikasi
       const { data: existingRecord } = await supabase
         .from('attendance_records')
         .select('id')
@@ -313,11 +295,9 @@ export function StudentScan() {
         return;
       }
 
-      // Hitung status
       const status = calculateStatus(session.session_type);
       const scanTime = new Date();
 
-      // Submit attendance
       const { error } = await supabase
         .from('attendance_records')
         .insert([{
@@ -329,9 +309,8 @@ export function StudentScan() {
       
       if (error) throw error;
       
-      // 🔊 Bunyi beep sukses + getar panjang
+      // 🔊 Bunyi beep sukses
       playBeep();
-      vibrate([200, 100, 200, 100, 200]); // Getar sukses
       
       const statusLabel = 
         status === 'hadir_tepat_waktu' ? 'Hadir Tepat Waktu ✅' :
@@ -351,7 +330,6 @@ export function StudentScan() {
       
       loadTodayRecords();
     } catch (err: any) {
-      vibrate([500]); // Getar panjang untuk error
       setResult({ 
         type: 'error', 
         message: err.message || 'Gagal memproses absensi' 
@@ -530,7 +508,6 @@ export function StudentScan() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            {/* 🎯 Scanner Area - Lebih Besar & Responsif */}
             <div className="relative">
               <div 
                 id={scannerContainerId} 
@@ -538,7 +515,6 @@ export function StudentScan() {
                 style={{ minHeight: '300px' }}
               />
               
-              {/* 🔄 Loading overlay saat processing */}
               {processing && (
                 <div className="absolute inset-0 bg-black/50 flex items-center justify-center rounded-xl">
                   <div className="bg-white rounded-lg p-4 flex items-center gap-3">
@@ -556,19 +532,17 @@ export function StudentScan() {
         </Card>
       )}
 
-      {/* 🎉 NOTIFIKASI SUKSES - BESAR & JELAS */}
+      {/* ✅ NOTIFIKASI SUKSES - MODAL BESAR */}
       {result?.type === 'success' && (
-        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 animate-in fade-in">
+        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl max-w-sm w-full overflow-hidden">
-            {/* Header hijau */}
             <div className="bg-gradient-to-r from-emerald-500 to-green-600 p-6 text-center">
-              <div className="w-20 h-20 rounded-full bg-white/20 flex items-center justify-center mx-auto mb-3 animate-bounce">
+              <div className="w-20 h-20 rounded-full bg-white/20 flex items-center justify-center mx-auto mb-3">
                 <CheckCircle2 className="w-12 h-12 text-white" />
               </div>
               <h2 className="text-xl font-bold text-white">ABSENSI BERHASIL!</h2>
             </div>
             
-            {/* Detail */}
             <div className="p-6 space-y-3">
               <div className="space-y-2">
                 <div className="flex items-center justify-between py-2 border-b border-slate-100">
@@ -625,7 +599,7 @@ export function StudentScan() {
         </div>
       )}
 
-      {/* ❌ NOTIFIKASI ERROR */}
+      {/* ❌ NOTIFIKASI GAGAL */}
       {result?.type === 'error' && (
         <div className="fixed bottom-4 left-4 right-4 z-50 flex items-start gap-3 p-4 rounded-xl shadow-lg bg-red-600 text-white">
           <AlertCircle className="w-6 h-6 flex-shrink-0 mt-0.5" />

@@ -10,7 +10,10 @@ import {
   RefreshCw,
   Copy,
   ExternalLink,
-  CalendarOff
+  CalendarOff,
+  Users,
+  X,
+  AlertTriangle
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -28,6 +31,11 @@ export function GuruPiketAttendance() {
   const [toast, setToast] = useState<{ type: string; msg: string } | null>(null);
   const [schoolSettings, setSchoolSettings] = useState<any>(null);
   const [isHoliday, setIsHoliday] = useState(false);
+  
+  // 🆕 State untuk Auto Alfa
+  const [unscannedCount, setUnscannedCount] = useState(0);
+  const [totalStudents, setTotalStudents] = useState(0);
+  const [showCloseModal, setShowCloseModal] = useState(false);
 
   const notify = (type: string, msg: string) => {
     setToast({ type, msg });
@@ -42,6 +50,15 @@ export function GuruPiketAttendance() {
     loadActiveSession();
     loadSchoolSettings();
   }, []);
+
+  // 🆕 Update counter setiap 5 detik saat sesi aktif
+  useEffect(() => {
+    if (activeSession) {
+      loadUnscannedCount();
+      const interval = setInterval(loadUnscannedCount, 5000);
+      return () => clearInterval(interval);
+    }
+  }, [activeSession]);
 
   // 🔒 Cek apakah hari ini hari aktif
   useEffect(() => {
@@ -77,6 +94,30 @@ export function GuruPiketAttendance() {
       setActiveSession(data);
     } catch (err) {
       console.error('Error loading session:', err);
+    }
+  };
+
+  // 🆕 Hitung siswa yang belum scan di sesi aktif
+  const loadUnscannedCount = async () => {
+    if (!activeSession) return;
+    try {
+      // Total siswa aktif
+      const { count: total } = await supabase
+        .from('students')
+        .select('*', { count: 'exact', head: true })
+        .eq('status', 'aktif');
+      setTotalStudents(total || 0);
+
+      // Siswa yang sudah scan di sesi ini
+      const { count: scanned } = await supabase
+        .from('attendance_records')
+        .select('*', { count: 'exact', head: true })
+        .eq('session_id', activeSession.id);
+
+      const unscanned = (total || 0) - (scanned || 0);
+      setUnscannedCount(unscanned);
+    } catch (err) {
+      console.error('Error loading unscanned count:', err);
     }
   };
 
@@ -123,21 +164,54 @@ export function GuruPiketAttendance() {
     }
   };
 
+  // 🆕 Tampilkan modal konfirmasi (bukan confirm() browser)
+  const handleCloseSessionClick = () => {
+    if (!activeSession) return;
+    loadUnscannedCount(); // Refresh data sebelum tampilkan modal
+    setShowCloseModal(true);
+  };
+
+  // 🆕 Fungsi tutup sesi dengan auto Alfa
   const closeSession = async () => {
     if (!activeSession) return;
-    if (!confirm('Tutup sesi ini?')) return;
+    setLoading(true);
+    setShowCloseModal(false);
 
     try {
-      const { error } = await supabase
+      // 🎯 LANGKAH 1: Panggil fungsi SQL untuk auto-mark Alfa
+      const { error: alfaError } = await supabase.rpc('auto_mark_absent_as_alfa', {
+        p_session_id: activeSession.id
+      });
+
+      if (alfaError) {
+        console.error('Error auto-mark alfa:', alfaError);
+        // Tetap lanjutkan tutup sesi meskipun auto-mark gagal
+      }
+
+      // 🎯 LANGKAH 2: Update status sesi jadi 'closed'
+      const { error: sessionError } = await supabase
         .from('attendance_sessions')
-        .update({ status: 'closed' })
+        .update({ 
+          status: 'closed',
+          ended_at: new Date().toISOString()
+        })
         .eq('id', activeSession.id);
 
-      if (error) throw error;
+      if (sessionError) throw sessionError;
+
+      // 🎯 LANGKAH 3: Notifikasi & reset state
       setActiveSession(null);
-      notify('success', 'Sesi berhasil ditutup');
+      setUnscannedCount(0);
+      
+      if (unscannedCount > 0) {
+        notify('success', `✅ Sesi ditutup. ${unscannedCount} siswa otomatis ditandai ALFA karena tidak scan.`);
+      } else {
+        notify('success', '✅ Sesi ditutup. Semua siswa sudah melakukan scan.');
+      }
     } catch (err: any) {
-      notify('error', err.message);
+      notify('error', `Gagal menutup sesi: ${err.message}`);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -202,7 +276,7 @@ export function GuruPiketAttendance() {
                   <li>Pilih <strong>"Sesi Masuk"</strong> (pagi) atau <strong>"Sesi Pulang"</strong> (siang)</li>
                   <li>QR Code akan muncul di layar</li>
                   <li>Siswa scan QR Code menggunakan HP mereka</li>
-                  <li>Absensi tercatat otomatis di sistem</li>
+                  <li>Saat sesi ditutup, siswa yang belum scan otomatis ditandai <strong>ALFA</strong></li>
                 </ol>
               </div>
             </div>
@@ -272,11 +346,71 @@ export function GuruPiketAttendance() {
                   Dimulai: {new Date(activeSession.started_at).toLocaleTimeString('id-ID')}
                 </p>
               </div>
-              <Button variant="destructive" onClick={closeSession}>
-                <LogOut className="w-4 h-4 mr-2" />
-                Tutup Sesi
+              <Button 
+                variant="destructive" 
+                onClick={handleCloseSessionClick}
+                disabled={loading}
+              >
+                {loading ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <>
+                    <LogOut className="w-4 h-4 mr-2" />
+                    Tutup Sesi
+                  </>
+                )}
               </Button>
             </div>
+
+            {/* 🆕 Statistik Real-time */}
+            <div className="grid grid-cols-3 gap-3 mb-4">
+              <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 text-center">
+                <Users className="w-5 h-5 text-blue-600 mx-auto mb-1" />
+                <p className="text-2xl font-bold text-blue-900">{totalStudents}</p>
+                <p className="text-xs text-blue-700">Total Siswa</p>
+              </div>
+              <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-3 text-center">
+                <CheckCircle2 className="w-5 h-5 text-emerald-600 mx-auto mb-1" />
+                <p className="text-2xl font-bold text-emerald-900">{totalStudents - unscannedCount}</p>
+                <p className="text-xs text-emerald-700">Sudah Scan</p>
+              </div>
+              <div className={cn(
+                'border rounded-lg p-3 text-center',
+                unscannedCount > 0 
+                  ? 'bg-amber-50 border-amber-200' 
+                  : 'bg-slate-50 border-slate-200'
+              )}>
+                <AlertCircle className={cn(
+                  'w-5 h-5 mx-auto mb-1',
+                  unscannedCount > 0 ? 'text-amber-600' : 'text-slate-400'
+                )} />
+                <p className={cn(
+                  'text-2xl font-bold',
+                  unscannedCount > 0 ? 'text-amber-900' : 'text-slate-600'
+                )}>
+                  {unscannedCount}
+                </p>
+                <p className={cn(
+                  'text-xs',
+                  unscannedCount > 0 ? 'text-amber-700' : 'text-slate-500'
+                )}>
+                  Belum Scan
+                </p>
+              </div>
+            </div>
+
+            {/* 🆕 Warning jika ada yang belum scan */}
+            {unscannedCount > 0 && (
+              <div className="mb-4 p-3 bg-amber-50 border border-amber-200 rounded-lg flex items-start gap-2">
+                <AlertTriangle className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
+                <div className="text-sm text-amber-800">
+                  <strong>⚠️ Ada {unscannedCount} siswa belum scan!</strong>
+                  <p className="text-xs text-amber-700 mt-1">
+                    Jika sesi ditutup sekarang, mereka akan otomatis ditandai <strong>ALFA</strong>.
+                  </p>
+                </div>
+              </div>
+            )}
 
             {/* QR Code Display */}
             <div className="bg-white p-8 rounded-xl border-2 border-dashed border-emerald-300 text-center">
@@ -323,6 +457,85 @@ export function GuruPiketAttendance() {
             </div>
           </CardContent>
         </Card>
+      )}
+
+      {/* 🆕 MODAL KONFIRMASI TUTUP SESI */}
+      {showCloseModal && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-md w-full">
+            <div className="flex items-center justify-between px-6 py-4 border-b">
+              <h2 className="text-lg font-semibold flex items-center gap-2">
+                <AlertTriangle className="w-5 h-5 text-amber-600" />
+                Konfirmasi Tutup Sesi
+              </h2>
+              <button 
+                onClick={() => setShowCloseModal(false)} 
+                className="p-1 hover:bg-muted rounded-lg"
+                disabled={loading}
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4">
+              <div className={cn(
+                'p-4 rounded-lg border',
+                unscannedCount > 0 
+                  ? 'bg-amber-50 border-amber-200' 
+                  : 'bg-emerald-50 border-emerald-200'
+              )}>
+                <p className="text-sm font-semibold mb-2">
+                  {unscannedCount > 0 
+                    ? `⚠️ Ada ${unscannedCount} siswa yang BELUM SCAN!` 
+                    : '✅ Semua siswa sudah melakukan scan'}
+                </p>
+                <div className="text-xs space-y-1 text-slate-700">
+                  <p>• Total Siswa: <strong>{totalStudents}</strong></p>
+                  <p>• Sudah Scan: <strong>{totalStudents - unscannedCount}</strong></p>
+                  <p>• Belum Scan: <strong>{unscannedCount}</strong></p>
+                </div>
+              </div>
+
+              {unscannedCount > 0 ? (
+                <p className="text-sm text-slate-700">
+                  Jika sesi ditutup sekarang, <strong>{unscannedCount} siswa</strong> yang belum scan akan 
+                  <strong> OTOMATIS ditandai ALFA</strong> oleh sistem.
+                </p>
+              ) : (
+                <p className="text-sm text-slate-700">
+                  Semua siswa sudah scan. Sesi bisa ditutup dengan aman.
+                </p>
+              )}
+
+              <div className="flex gap-2 pt-2">
+                <Button 
+                  variant="outline" 
+                  onClick={() => setShowCloseModal(false)} 
+                  className="flex-1"
+                  disabled={loading}
+                >
+                  Batal
+                </Button>
+                <Button 
+                  onClick={closeSession} 
+                  disabled={loading}
+                  className="flex-1 bg-red-600 hover:bg-red-700"
+                >
+                  {loading ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin mr-2" />
+                      Memproses...
+                    </>
+                  ) : (
+                    <>
+                      <LogOut className="w-4 h-4 mr-2" />
+                      Ya, Tutup Sesi
+                    </>
+                  )}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

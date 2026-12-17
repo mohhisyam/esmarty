@@ -11,25 +11,19 @@ import { cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 
-// Mapping hari: 0=Minggu, 1=Senin, ..., 6=Sabtu
 const DAYS_ID = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 
-// 🔊 Bunyi beep saat scan berhasil
 function playBeep() {
   try {
     const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
     const oscillator = audioContext.createOscillator();
     const gainNode = audioContext.createGain();
-    
     oscillator.connect(gainNode);
     gainNode.connect(audioContext.destination);
-    
     oscillator.frequency.value = 1000;
     oscillator.type = 'sine';
-    
     gainNode.gain.setValueAtTime(0.3, audioContext.currentTime);
     gainNode.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + 0.3);
-    
     oscillator.start(audioContext.currentTime);
     oscillator.stop(audioContext.currentTime + 0.3);
   } catch (err) {
@@ -50,12 +44,16 @@ export function StudentScan() {
   const scannerContainerId = 'qr-scanner-container';
 
   useEffect(() => {
+    console.log('🔍 [DEBUG] Profile:', profile);
     loadStudentData();
     loadSchoolSettings();
   }, []);
 
   useEffect(() => {
-    if (student) loadTodayRecords();
+    if (student) {
+      console.log('🔍 [DEBUG] Student loaded:', student);
+      loadTodayRecords();
+    }
   }, [student]);
 
   useEffect(() => {
@@ -64,7 +62,6 @@ export function StudentScan() {
     };
   }, []);
 
-  // Auto-hide notifikasi sukses setelah 5 detik
   useEffect(() => {
     if (result?.type === 'success') {
       const timer = setTimeout(() => setResult(null), 5000);
@@ -73,20 +70,28 @@ export function StudentScan() {
   }, [result]);
 
   async function loadStudentData() {
-    if (!profile?.id) return;
+    if (!profile?.id) {
+      console.error('❌ [DEBUG] Profile ID tidak ada! Siswa belum login?');
+      return;
+    }
     try {
+      console.log('🔍 [DEBUG] Loading student data untuk user_id:', profile.id);
       const { data, error } = await supabase
         .from('students')
         .select('*, classes(name, code)')
         .eq('user_id', profile.id)
         .single();
       
+      console.log('🔍 [DEBUG] Student data result:', { data, error });
+      
       if (!error && data) {
         setStudent(data);
         setClassName((data as any).classes?.name || '-');
+      } else if (error) {
+        console.error('❌ [DEBUG] Error load student:', error);
       }
     } catch (err) {
-      console.error('Error loading student:', err);
+      console.error('❌ [DEBUG] Exception load student:', err);
     }
   }
 
@@ -114,6 +119,7 @@ export function StudentScan() {
         .gte('recorded_at', `${today}T00:00:00`)
         .order('recorded_at', { ascending: false });
       
+      console.log('🔍 [DEBUG] Today records:', { data, error });
       if (!error && data) setTodayRecords(data);
     } catch (err) {
       console.error('Error loading records:', err);
@@ -122,20 +128,15 @@ export function StudentScan() {
 
   function calculateStatus(sessionType: string): string {
     if (!schoolSettings) return 'hadir_tepat_waktu';
-
     const now = new Date();
-
     if (sessionType === 'masuk') {
       const jamMasuk = schoolSettings.jam_masuk || '07:00';
       const toleransi = schoolSettings.toleransi_menit || 15;
-
       const [jam, menit] = jamMasuk.split(':').map(Number);
       const batasTepat = new Date(now);
       batasTepat.setHours(jam, menit, 0, 0);
-
       const batasTerlambat = new Date(now);
       batasTerlambat.setHours(jam, menit + toleransi, 0, 0);
-
       if (now <= batasTepat) return 'hadir_tepat_waktu';
       if (now <= batasTerlambat) return 'terlambat';
       return 'alfa';
@@ -144,19 +145,26 @@ export function StudentScan() {
       const [jam, menit] = jamPulang.split(':').map(Number);
       const batasPulang = new Date(now);
       batasPulang.setHours(jam, menit, 0, 0);
-
       if (now >= batasPulang) return 'hadir_tepat_waktu';
       return 'pulang_cepat';
     }
   }
 
-  // 🚀 SCANNER SUPER SENSITIF
   function startScanner() {
     const hariIni = DAYS_ID[new Date().getDay()];
     if (schoolSettings?.hari_aktif && !schoolSettings.hari_aktif.includes(hariIni)) {
       setResult({ 
         type: 'error', 
-        message: `📅 Hari ini (${hariIni}) adalah hari libur. Absensi tidak dapat dilakukan.` 
+        message: `📅 Hari ini (${hariIni}) adalah hari libur.` 
+      });
+      return;
+    }
+
+    // ✅ CEK: Apakah siswa sudah login dan data student sudah load?
+    if (!student) {
+      setResult({ 
+        type: 'error', 
+        message: '⚠️ Data siswa belum termuat. Pastikan Anda sudah login dengan akun siswa yang valid.' 
       });
       return;
     }
@@ -176,7 +184,6 @@ export function StudentScan() {
         });
         scannerRef.current = scanner;
         
-        // 🔥 KONFIGURASI SENSITIF
         const config = {
           fps: 15,
           qrbox: (viewfinderWidth: number, viewfinderHeight: number) => {
@@ -210,7 +217,7 @@ export function StudentScan() {
           onScanSuccess,
           onScanFailure
         ).catch((err) => {
-          console.error('Scanner start error:', err);
+          console.error('❌ [DEBUG] Scanner start error:', err);
           setResult({ 
             type: 'error', 
             message: 'Gagal mengakses kamera. Pastikan izin kamera diberikan.' 
@@ -218,10 +225,10 @@ export function StudentScan() {
           setScanning(false);
         });
       } catch (err: any) {
-        console.error('Scanner error:', err);
+        console.error('❌ [DEBUG] Scanner init error:', err);
         setResult({ 
           type: 'error', 
-          message: 'Gagal menginisialisasi scanner. Coba refresh halaman.' 
+          message: 'Gagal menginisialisasi scanner.' 
         });
         setScanning(false);
       }
@@ -239,36 +246,38 @@ export function StudentScan() {
   }
 
   const onScanSuccess = useCallback(async (decodedText: string) => {
-    if (processing) return;
+    console.log('🔍 [DEBUG] QR terdeteksi! Isi QR:', decodedText);
+    
+    if (processing) {
+      console.log('⚠️ [DEBUG] Processing masih berjalan, skip scan');
+      return;
+    }
     setProcessing(true);
     
-    // 🔊 Bunyi beep saat QR terdeteksi
     playBeep();
-    
     stopScanner();
     
     try {
-      const hariIni = DAYS_ID[new Date().getDay()];
-      if (schoolSettings?.hari_aktif && !schoolSettings.hari_aktif.includes(hariIni)) {
-        setResult({ 
-          type: 'error', 
-          message: `📅 Hari ini (${hariIni}) adalah hari libur. Absensi tidak dapat dilakukan.` 
-        });
-        return;
-      }
-
+      // Step 1: Parse QR Data
+      console.log('🔍 [DEBUG] Step 1: Parse QR data...');
       let qrData: any;
       try {
         qrData = JSON.parse(decodedText);
+        console.log('🔍 [DEBUG] QR data parsed:', qrData);
       } catch {
         qrData = { session_id: decodedText };
+        console.log('🔍 [DEBUG] QR data fallback:', qrData);
       }
 
       const sessionId = qrData.session_id || qrData.id;
+      console.log('🔍 [DEBUG] Session ID:', sessionId);
+      
       if (!sessionId) {
-        throw new Error('QR Code tidak valid');
+        throw new Error('QR Code tidak valid (tidak ada session_id)');
       }
       
+      // Step 2: Cek session di database
+      console.log('🔍 [DEBUG] Step 2: Cek session di database...');
       const { data: session, error: sessionError } = await supabase
         .from('attendance_sessions')
         .select('*')
@@ -276,17 +285,23 @@ export function StudentScan() {
         .eq('status', 'open')
         .single();
 
+      console.log('🔍 [DEBUG] Session result:', { session, sessionError });
+
       if (sessionError || !session) {
         throw new Error('Sesi absensi tidak ditemukan atau sudah ditutup');
       }
 
-      const { data: existingRecord } = await supabase
+      // Step 3: Cek duplikasi
+      console.log('🔍 [DEBUG] Step 3: Cek duplikasi absensi...');
+      const { data: existingRecord, error: existingError } = await supabase
         .from('attendance_records')
         .select('id')
         .eq('session_id', sessionId)
         .eq('student_id', student?.id)
         .single();
       
+      console.log('🔍 [DEBUG] Existing record:', { existingRecord, existingError });
+
       if (existingRecord) {
         setResult({ 
           type: 'error', 
@@ -295,21 +310,41 @@ export function StudentScan() {
         return;
       }
 
+      // Step 4: Hitung status
+      console.log('🔍 [DEBUG] Step 4: Hitung status...');
       const status = calculateStatus(session.session_type);
+      console.log('🔍 [DEBUG] Status calculated:', status);
       const scanTime = new Date();
 
-      const { error } = await supabase
+      // Step 5: Insert ke database
+      console.log('🔍 [DEBUG] Step 5: Insert attendance record...');
+      console.log('🔍 [DEBUG] Data yang akan diinsert:', {
+        session_id: sessionId,
+        student_id: student?.id,
+        status: status,
+        recorded_at: scanTime.toISOString()
+      });
+
+      const { data: insertData, error } = await supabase
         .from('attendance_records')
         .insert([{
           session_id: sessionId,
           student_id: student?.id,
           status: status,
           recorded_at: scanTime.toISOString()
-        }]);
+        }])
+        .select()
+        .single();
       
-      if (error) throw error;
+      console.log('🔍 [DEBUG] Insert result:', { insertData, error });
       
-      // 🔊 Bunyi beep sukses
+      if (error) {
+        console.error('❌ [DEBUG] Insert error:', error);
+        throw new Error(`Gagal menyimpan absensi: ${error.message}`);
+      }
+
+      // Step 6: Sukses!
+      console.log('✅ [DEBUG] Absensi berhasil!');
       playBeep();
       
       const statusLabel = 
@@ -330,6 +365,10 @@ export function StudentScan() {
       
       loadTodayRecords();
     } catch (err: any) {
+      console.error('❌ [DEBUG] ERROR di onScanSuccess:', err);
+      console.error('❌ [DEBUG] Error message:', err.message);
+      console.error('❌ [DEBUG] Error details:', err);
+      
       setResult({ 
         type: 'error', 
         message: err.message || 'Gagal memproses absensi' 
@@ -340,7 +379,7 @@ export function StudentScan() {
   }, [processing, student, schoolSettings]);
 
   function onScanFailure(error: any) {
-    // Ignore - continuous scanning
+    // Ignore
   }
 
   const masukRecord = todayRecords.find(
@@ -372,6 +411,13 @@ export function StudentScan() {
         <p className="text-muted-foreground">
           Halo, {student?.full_name || profile?.full_name} 👋
         </p>
+        {/* ✅ DEBUG INFO - Hapus nanti setelah fix */}
+        <div className="mt-2 p-2 bg-yellow-50 border border-yellow-200 rounded text-xs">
+          <p><strong>Debug Info:</strong></p>
+          <p>Profile ID: {profile?.id || '❌ Tidak ada'}</p>
+          <p>Student ID: {student?.id || '❌ Belum load'}</p>
+          <p>Student Name: {student?.full_name || '❌ Belum load'}</p>
+        </div>
       </div>
 
       {schoolSettings && (
@@ -389,7 +435,6 @@ export function StudentScan() {
         </Card>
       )}
 
-      {/* Student Info */}
       <Card>
         <CardContent className="p-6">
           <div className="flex items-center gap-4">
@@ -403,7 +448,7 @@ export function StudentScan() {
               )}
             </div>
             <div className="flex-1 min-w-0">
-              <h2 className="text-lg font-semibold truncate">{student?.full_name}</h2>
+              <h2 className="text-lg font-semibold truncate">{student?.full_name || 'Data siswa belum termuat'}</h2>
               <p className="text-sm text-muted-foreground">NIS: {student?.nis || '-'}</p>
               <p className="text-sm text-muted-foreground">Kelas: {className}</p>
             </div>
@@ -411,29 +456,20 @@ export function StudentScan() {
         </CardContent>
       </Card>
 
-      {/* Today's Status */}
       <div className="grid grid-cols-2 gap-4">
         <Card className={cn(
           'border-2 transition-all',
           masukRecord ? 'border-emerald-500 bg-emerald-50' : 'border-dashed border-muted'
         )}>
           <CardContent className="p-4 text-center">
-            <Clock className={cn(
-              'w-8 h-8 mx-auto mb-2',
-              masukRecord ? 'text-emerald-600' : 'text-muted-foreground'
-            )} />
+            <Clock className={cn('w-8 h-8 mx-auto mb-2', masukRecord ? 'text-emerald-600' : 'text-muted-foreground')} />
             <p className="text-sm font-medium">Absen Masuk</p>
             {masukRecord ? (
               <>
                 <p className="text-lg font-bold text-emerald-600 mt-1">
-                  {new Date(masukRecord.recorded_at).toLocaleTimeString('id-ID', {
-                    hour: '2-digit',
-                    minute: '2-digit'
-                  })}
+                  {new Date(masukRecord.recorded_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
                 </p>
-                <div className="mt-1">
-                  {getStatusBadge(masukRecord.status)}
-                </div>
+                <div className="mt-1">{getStatusBadge(masukRecord.status)}</div>
               </>
             ) : (
               <p className="text-sm text-muted-foreground mt-1">Belum absen</p>
@@ -446,22 +482,14 @@ export function StudentScan() {
           pulangRecord ? 'border-blue-500 bg-blue-50' : 'border-dashed border-muted'
         )}>
           <CardContent className="p-4 text-center">
-            <Calendar className={cn(
-              'w-8 h-8 mx-auto mb-2',
-              pulangRecord ? 'text-blue-600' : 'text-muted-foreground'
-            )} />
+            <Calendar className={cn('w-8 h-8 mx-auto mb-2', pulangRecord ? 'text-blue-600' : 'text-muted-foreground')} />
             <p className="text-sm font-medium">Absen Pulang</p>
             {pulangRecord ? (
               <>
                 <p className="text-lg font-bold text-blue-600 mt-1">
-                  {new Date(pulangRecord.recorded_at).toLocaleTimeString('id-ID', {
-                    hour: '2-digit',
-                    minute: '2-digit'
-                  })}
+                  {new Date(pulangRecord.recorded_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
                 </p>
-                <div className="mt-1">
-                  {getStatusBadge(pulangRecord.status)}
-                </div>
+                <div className="mt-1">{getStatusBadge(pulangRecord.status)}</div>
               </>
             ) : (
               <p className="text-sm text-muted-foreground mt-1">Belum absen</p>
@@ -470,7 +498,6 @@ export function StudentScan() {
         </Card>
       </div>
 
-      {/* Scanner Section */}
       {!scanning ? (
         <Card>
           <CardHeader>
@@ -482,16 +509,22 @@ export function StudentScan() {
           <CardContent className="space-y-4">
             <div className="p-3 bg-amber-50 rounded-lg border border-amber-200 text-sm text-amber-800">
               <AlertTriangle className="w-4 h-4 inline mr-1" />
-              <strong>Cara Scan:</strong> Tekan tombol di bawah, lalu arahkan kamera ke QR Code yang ditampilkan guru piket.
+              <strong>Cara Scan:</strong> Tekan tombol di bawah, lalu arahkan kamera ke QR Code.
             </div>
             <Button 
               size="lg" 
               className="w-full h-14 text-base"
               onClick={startScanner}
+              disabled={!student}
             >
               <Camera className="w-5 h-5 mr-2" />
-              Buka Kamera & Scan QR
+              {!student ? 'Data Siswa Belum Termuat' : 'Buka Kamera & Scan QR'}
             </Button>
+            {!student && (
+              <p className="text-xs text-red-600 text-center">
+                ⚠️ Pastikan Anda login dengan akun siswa yang terdaftar di sistem
+              </p>
+            )}
           </CardContent>
         </Card>
       ) : (
@@ -514,7 +547,6 @@ export function StudentScan() {
                 className="w-full max-w-[500px] mx-auto rounded-xl overflow-hidden border-2 border-emerald-300"
                 style={{ minHeight: '300px' }}
               />
-              
               {processing && (
                 <div className="absolute inset-0 bg-black/50 flex items-center justify-center rounded-xl">
                   <div className="bg-white rounded-lg p-4 flex items-center gap-3">
@@ -524,15 +556,13 @@ export function StudentScan() {
                 </div>
               )}
             </div>
-            
             <p className="text-sm text-muted-foreground text-center mt-4">
-              📱 Arahkan kamera ke QR Code. Scanner akan otomatis mendeteksi.
+              📱 Arahkan kamera ke QR Code
             </p>
           </CardContent>
         </Card>
       )}
 
-      {/* ✅ NOTIFIKASI SUKSES - MODAL BESAR */}
       {result?.type === 'success' && (
         <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl max-w-sm w-full overflow-hidden">
@@ -542,7 +572,6 @@ export function StudentScan() {
               </div>
               <h2 className="text-xl font-bold text-white">ABSENSI BERHASIL!</h2>
             </div>
-            
             <div className="p-6 space-y-3">
               <div className="space-y-2">
                 <div className="flex items-center justify-between py-2 border-b border-slate-100">
@@ -570,19 +599,9 @@ export function StudentScan() {
                   <span className="text-sm font-bold text-emerald-600">{result.detail?.status}</span>
                 </div>
               </div>
-              
-              <p className="text-center text-sm text-emerald-700 font-medium pt-2">
-                🎉 Selamat belajar!
-              </p>
-              
+              <p className="text-center text-sm text-emerald-700 font-medium pt-2">🎉 Selamat belajar!</p>
               <div className="flex gap-2 pt-2">
-                <Button 
-                  variant="outline" 
-                  onClick={() => setResult(null)}
-                  className="flex-1"
-                >
-                  Tutup
-                </Button>
+                <Button variant="outline" onClick={() => setResult(null)} className="flex-1">Tutup</Button>
                 <Button 
                   onClick={() => {
                     setResult(null);
@@ -599,7 +618,6 @@ export function StudentScan() {
         </div>
       )}
 
-      {/* ❌ NOTIFIKASI GAGAL */}
       {result?.type === 'error' && (
         <div className="fixed bottom-4 left-4 right-4 z-50 flex items-start gap-3 p-4 rounded-xl shadow-lg bg-red-600 text-white">
           <AlertCircle className="w-6 h-6 flex-shrink-0 mt-0.5" />
@@ -607,10 +625,7 @@ export function StudentScan() {
             <p className="font-semibold text-sm">Gagal Absen</p>
             <p className="text-xs mt-1 opacity-90">{result.message}</p>
           </div>
-          <button 
-            onClick={() => setResult(null)} 
-            className="flex-shrink-0 p-1 hover:bg-white/20 rounded"
-          >
+          <button onClick={() => setResult(null)} className="flex-shrink-0 p-1 hover:bg-white/20 rounded">
             <X className="w-4 h-4" />
           </button>
         </div>
